@@ -336,9 +336,14 @@ def main(argv=None):
         description="Convert Atari Chaos Music Composer (.cmc) songs to FastTracker 2 "
                     "(.xm) modules. Only notes are converted; the XM has no samples.")
     ap.add_argument("input", help="input .cmc file")
-    ap.add_argument("-o", "--output", help="output .xm file (default: input name with .xm)")
-    ap.add_argument("-s", "--song", type=int, default=0,
-                    help="subsong number to convert (default 0, see --info)")
+    ap.add_argument("-o", "--output",
+                    help="output .xm file (default: input name with .xm); with --all, "
+                         "the subsong number is inserted before the extension")
+    songs = ap.add_mutually_exclusive_group()
+    songs.add_argument("-s", "--song", type=int, default=0,
+                       help="subsong number to convert (default 0, see --info)")
+    songs.add_argument("-a", "--all", action="store_true",
+                       help="convert every subsong to numbered files (NAME.0.xm, NAME.1.xm, ...)")
     ap.add_argument("-t", "--transpose", type=int, default=24,
                     help="semitones added to CMC notes (default 24: CMC C-1 -> XM C-3)")
     ap.add_argument("-i", "--info", action="store_true",
@@ -355,20 +360,35 @@ def main(argv=None):
             print_info(cmc, args.input)
             return 0
         starts = cmc.subsong_starts()
-        if not 0 <= args.song < len(starts):
+        if not args.all and not 0 <= args.song < len(starts):
             raise CmcError(f"no subsong {args.song} (file has {len(starts)})")
-        steps, restart, reason = walk_song(cmc, starts[args.song])
-        stem = os.path.splitext(os.path.basename(args.input))[0]
-        xm = build_xm(cmc, steps, restart, stem, args.transpose, not args.no_instruments)
-        out = args.output or os.path.splitext(args.input)[0] + ".xm"
-        with open(out, "wb") as f:
-            f.write(xm)
     except (OSError, CmcError) as e:
         print(f"cmc2xm: {e}", file=sys.stderr)
         return 1
-    print(f"{args.input} -> {out}: subsong {args.song} of {len(starts)}, "
-          f"{len(steps)} positions, {reason}")
-    return 0
+
+    stem = os.path.splitext(os.path.basename(args.input))[0]
+    out_base, out_ext = os.path.splitext(args.output or os.path.splitext(args.input)[0] + ".xm")
+    if args.all:
+        songs = range(len(starts))
+    else:
+        songs = [args.song]
+    failed = 0
+    for song in songs:
+        out = f"{out_base}.{song}{out_ext}" if args.all else out_base + out_ext
+        title = f"{stem} #{song}" if args.all else stem
+        try:
+            steps, restart, reason = walk_song(cmc, starts[song])
+            xm = build_xm(cmc, steps, restart, title, args.transpose,
+                          not args.no_instruments)
+            with open(out, "wb") as f:
+                f.write(xm)
+        except (OSError, CmcError) as e:
+            print(f"cmc2xm: subsong {song}: {e}", file=sys.stderr)
+            failed += 1
+            continue
+        print(f"{args.input} -> {out}: subsong {song} of {len(starts)}, "
+              f"{len(steps)} positions, {reason}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
